@@ -1,5 +1,6 @@
 #include "scope.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include "util.h"
 struct scope {
   intern_t *data;
@@ -47,4 +48,10 @@ de_bruijn_t scope_lookup(scope_t *scope, intern_t identifier) {
       
   /* caller should decide what happens for "not found" */
   return (de_bruijn_t)-1;
+}
+
+void scope_debug_dump(scope_t *scope) {
+  for (size_t i = 0; i < scope->size; i++)
+    printf("%s, ", scope->data[i]);
+  printf("|-");
 }

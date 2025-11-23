@@ -1,4 +1,6 @@
 *.o
+.nova
 *.d
 compile_commands.json
 hito
+/.DS_Store

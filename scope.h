@@ -12,4 +12,5 @@ void scope_push(scope_t *scope, intern_t identifier);
 void scope_pop(scope_t *scope, size_t amount);
 void scope_free(scope_t *scope);
 de_bruijn_t scope_lookup(scope_t *scope, intern_t identifier);
+void scope_debug_dump(scope_t *scope);
 #endif

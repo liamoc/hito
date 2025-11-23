@@ -1,0 +1,387 @@
+#include "eval.h"
+#include "builtins.h"
+#include "env.h"
+#include "syntax.h"
+#include "util.h"
+#include "value.h"
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+
+
+typedef union amb_ptr {
+  expr_t *unevaled;
+  value_t *evaled;
+} amb_ptr;
+
+// this struct must have a compatible 
+// memory layout to struct expr.
+typedef struct {
+  enum {
+    FRAME_CALL_ARGS,
+    FRAME_CALL_CALLEE,
+    FRAME_ALT,
+    FRAME_SEQ,
+    FRAME_LET,
+    FRAME_ENV
+  } tag;
+  source_t *source;
+  pos_t pos;
+  union {
+    struct {
+      expr_t **arguments;
+      size_t nargs;
+    } call_callee;
+    struct {
+      expr_t **arguments;
+      size_t nargs;
+      size_t arg_base;
+    } call_args;
+    struct {
+      expr_t *orelse;
+    } alt;
+    struct {
+      expr_t *after;
+    } seq;
+    struct {
+      pattern_t pattern;
+      expr_t *in;
+    } let_binding;
+    struct {
+      size_t locals_top;
+      size_t locals_frame; 
+      env_t *captures;
+    } env;
+  } as;  
+} frame_t;
+typedef enum {
+  MODE_EVAL, MODE_RETURN
+} eval_mode_t;
+
+void _frame_debug_dump(frame_t *it) {
+  switch (it->tag) {
+    case FRAME_ALT:
+      printf("ALT(");
+      syntax_dump_expr(it->as.alt.orelse);
+      printf(")");
+      break;
+    case FRAME_SEQ:
+      printf("SEQ(");
+      syntax_dump_expr(it->as.seq.after);
+      printf(")");
+      break;
+    case FRAME_ENV:
+      printf("ENV ..");
+      break;
+    case FRAME_LET:
+      printf("LET");
+      break;
+    case FRAME_CALL_ARGS:
+      printf("CA");
+      break;
+    case FRAME_CALL_CALLEE:
+      printf("CC");
+      break;        
+  }
+}
+static inline size_t stack_bump(frame_t **stack, size_t stack_size, size_t stack_capacity) {
+  if (stack_size == stack_capacity) {
+    stack_capacity *= 2;
+    *stack = realloc(*stack, stack_capacity);
+    if (*stack == NULL)
+      die("Out of memory: cannot enlarge stack");
+  }
+  return stack_capacity;
+}
+
+static inline size_t arg_stack_bump(value_t ***stack, size_t stack_size, size_t stack_capacity) {
+  if (stack_size == stack_capacity) {
+    stack_capacity *= 2;
+    *stack = realloc(*stack, stack_capacity);
+    if (*stack == NULL)
+      die("Out of memory: cannot enlarge arg stack");
+  }
+  return stack_capacity;
+}
+
+value_t *eval(expr_t *expr, gc_t *gc) {
+
+  frame_t *stack = malloc(sizeof(frame_t) * 32); 
+  if (stack == NULL)
+    die("Out of memory: cannot allocate control stack");
+  value_t** locals = malloc(sizeof(value_t *) * 64); 
+  if (locals == NULL)
+    die("Out of memory: cannot allocate locals stack");
+  value_t** arguments = malloc(sizeof(value_t *) * 64); 
+  if (arguments == NULL)
+    die("Out of memory: cannot allocate arguments stack");
+  
+  size_t stack_size = 0;
+  size_t stack_capacity = 32;
+  size_t locals_capacity = 64;
+  size_t locals_frame = 0;
+  size_t locals_size = 0;
+  
+  size_t arguments_capacity = 64;
+  size_t arguments_size = 0;
+  
+  eval_mode_t mode = MODE_EVAL;
+  amb_ptr focus;
+  focus.unevaled = expr;
+  env_t *env = NULL;
+  while (!(mode == MODE_RETURN && stack_size == 0)) {
+    /* debugging code:
+    for (int i = 0; i < stack_size; i++) {
+      _frame_debug_dump(stack + i);
+      if (i < stack_size - 1)
+        printf(", ");
+    }
+    printf(" | ");
+    for (int i = 0; i < locals_size; i++) {
+      if (i == locals_size - locals_frame - 1) {
+        printf("[");
+      }
+      value_debug_dump(locals[i]);
+      if (i == locals_size - locals_frame - 1) {
+        printf("]");
+      }
+      if (i < locals_size - 1)
+        printf(", ");
+    }
+    printf("{");
+    if (env) {env_debug_dump(env);};
+    printf("}");
+    printf(" | ");
+    for (int i = 0; i < arguments_size; i++) {
+      value_debug_dump(arguments[i]);
+      if (i < stack_size - 1)
+        printf(", ");
+    }
+    if (mode == MODE_EVAL) {
+      printf(" > ");
+      syntax_dump_expr(focus.unevaled);
+      printf("\n");
+    } else {
+      printf(" < ");
+      value_debug_dump(focus.evaled);
+      printf("\n");
+    }
+    */
+    switch (mode) {
+      case MODE_EVAL: switch (focus.unevaled->tag) {
+        case EXPR_VAR: {
+          value_t *val = (focus.unevaled->as.var >= locals_frame) ? 
+            env_lookup(env, focus.unevaled->as.var - locals_frame) :
+            locals[locals_size - 1 - focus.unevaled->as.var];
+          mode = MODE_RETURN;
+          focus.evaled = val;
+          break;
+        }
+        case EXPR_BUILTIN: {
+          builtin_func_t *func = focus.unevaled->as.builtin;
+          value_t * val = value_alloc(gc);
+          val->tag = VALUE_BUILTIN;
+          val->as.builtin = func;
+          focus.evaled = val;
+          mode = MODE_RETURN;
+          break;
+        }
+        case EXPR_INT_LIT: {
+          value_t * val = value_alloc(gc);
+          val->tag = VALUE_INT;
+          val->as.integer = focus.unevaled->as.int_lit;
+          focus.evaled = val;
+          mode = MODE_RETURN;
+          break;
+        }
+        case EXPR_FLOAT_LIT: {
+          value_t * val = value_alloc(gc);
+          val->tag = VALUE_FLOAT;
+          val->as.floating = focus.unevaled->as.float_lit;
+          focus.evaled = val;
+          mode = MODE_RETURN;
+          break;
+        }
+        case EXPR_STRING_LIT: {
+          value_t * val = value_alloc(gc);
+          val->tag = VALUE_STRING;
+          val->as.string.string = focus.unevaled->as.string_lit;
+          val->as.string.shared = true;
+          focus.evaled = val;
+          mode = MODE_RETURN;
+          break;
+        }
+        case EXPR_CONSTRUCTOR: {
+          value_t *val = value_alloc(gc);
+          val->tag = VALUE_CONSTRUCTOR;
+          val->as.constructor.args = NULL;
+          val->as.constructor.num_args = 0;
+          val->as.constructor.name = focus.unevaled->as.constructor;
+          focus.evaled = val;
+          mode = MODE_RETURN;
+          break;
+        }
+        case EXPR_LAMBDA_COMPILED: {
+          value_t *val = value_alloc(gc);
+          val->tag = VALUE_CLOSURE;
+          val->as.closure.body = focus.unevaled->as.lambda.body;
+          val->as.closure.arity = focus.unevaled->as.lambda.args;
+          val->as.closure.captured = env_capture(env, locals, locals_frame,locals_size, focus.unevaled->as.lambda.mask);
+          focus.evaled = val;
+          mode = MODE_RETURN;
+          break;
+        }
+        case EXPR_ALT:
+          stack_capacity = stack_bump(&stack, stack_size, stack_capacity);
+          stack[stack_size].as.alt.orelse = focus.unevaled->as.alt.orelse;
+          stack[stack_size].tag = FRAME_ALT;
+          stack_size++;
+          focus.unevaled = focus.unevaled->as.alt.try;
+          break;
+        case EXPR_SEQ:
+          stack_capacity = stack_bump(&stack, stack_size, stack_capacity);
+          stack[stack_size].as.seq.after = focus.unevaled->as.seq.then;
+          stack[stack_size].tag = FRAME_SEQ;
+          focus.unevaled = focus.unevaled->as.seq.first;
+          stack_size++;  
+          break;
+        case EXPR_CALL:
+          stack_capacity = stack_bump(&stack, stack_size, stack_capacity);
+          stack[stack_size].as.call_callee.arguments = focus.unevaled->as.call.arguments;
+          stack[stack_size].as.call_callee.nargs = focus.unevaled->as.call.nargs;
+          stack[stack_size].tag = FRAME_CALL_CALLEE;
+          stack_size++;
+          focus.unevaled = focus.unevaled->as.call.callee;
+          break;
+        case EXPR_LET_BINDING:
+          stack_capacity = stack_bump(&stack, stack_size, stack_capacity);
+          stack[stack_size].as.let_binding.in = focus.unevaled->as.let_binding.in;
+          stack[stack_size].as.let_binding.pattern = focus.unevaled->as.let_binding.pattern;
+          stack[stack_size].tag = FRAME_LET;          
+          stack_size++;
+          focus.unevaled = focus.unevaled->as.let_binding.expr;
+          break;
+        case EXPR_PAT_IDENT:
+        case EXPR_LAMBDA:
+          die("Impossible: uncompiled expression found while evaluating");
+      } 
+      break;
+      case MODE_RETURN: switch (stack[--stack_size].tag) {
+        case FRAME_ENV:
+          env = stack[stack_size].as.env.captures;
+          locals_frame = stack[stack_size].as.env.locals_frame;
+          locals_size = stack[stack_size].as.env.locals_top;
+          break;
+        case FRAME_ALT:
+          if (focus.evaled == NULL) {
+            focus.unevaled = stack[stack_size].as.alt.orelse;
+            mode = MODE_EVAL;
+          }
+          break;
+        case FRAME_SEQ:
+          if (focus.evaled != NULL) {
+            focus.unevaled = stack[stack_size].as.seq.after;
+            mode = MODE_EVAL;
+          }
+          break;
+        case FRAME_LET: {
+          locals_capacity = arg_stack_bump(&locals, locals_size, locals_capacity);
+          locals[locals_size] = focus.evaled;
+          locals_size++;
+          locals_frame++;
+          focus.unevaled = stack[stack_size].as.let_binding.in;
+          mode = MODE_EVAL;          
+          if (stack_size > 0 && stack[stack_size-1].tag != FRAME_ENV || stack_size == 0) {
+            stack[stack_size].tag = FRAME_ENV;
+            stack[stack_size].as.env.captures = env;
+            stack[stack_size].as.env.locals_top = locals_size - 1;
+            stack[stack_size].as.env.locals_frame = locals_frame;
+            stack_size++;
+          }
+          break;
+        } 
+        case FRAME_CALL_CALLEE: {          
+          expr_t ** args = stack[stack_size].as.call_callee.arguments;
+          size_t nargs = stack[stack_size].as.call_callee.nargs;
+          stack[stack_size].tag = FRAME_CALL_ARGS;
+          stack[stack_size].as.call_args.arg_base = arguments_size;
+          stack[stack_size].as.call_args.arguments = args;
+          stack[stack_size].as.call_args.nargs = nargs;
+          // fall through
+        }
+        case FRAME_CALL_ARGS: {
+          arguments_capacity = arg_stack_bump(&arguments, arguments_size, arguments_capacity);
+          arguments[arguments_size] = focus.evaled;
+          arguments_size++;
+          if (stack[stack_size].as.call_args.nargs > 0) {
+            focus.unevaled = stack[stack_size].as.call_args.arguments[0];
+            stack[stack_size].as.call_args.nargs--;
+            stack[stack_size].as.call_args.arguments++;
+            mode = MODE_EVAL;
+            stack_size++;
+          } else { 
+            value_t *callee = arguments[stack[stack_size].as.call_args.arg_base];
+            size_t num_args = arguments_size - stack[stack_size].as.call_args.arg_base - 1;
+            value_t **args_start = arguments + stack[stack_size].as.call_args.arg_base + 1;
+            arguments_size = stack[stack_size].as.call_args.arg_base;
+            if (callee == NULL) {
+              focus.evaled = NULL;
+            } else switch (callee->tag) {
+              case VALUE_BUILTIN:
+                focus.evaled = callee->as.builtin(gc,args_start, num_args);
+                break;
+              case VALUE_CLOSURE:
+                if (callee->as.closure.arity == num_args) {
+                  if (stack_size > 0 && stack[stack_size-1].tag != FRAME_ENV || stack_size == 0) {
+                    stack[stack_size].as.env.captures = env;
+                    stack[stack_size].as.env.locals_frame = locals_frame;
+                    stack[stack_size].as.env.locals_top = locals_size;
+                    stack[stack_size].tag = FRAME_ENV;
+                    stack_size++;
+                  }
+                  env = callee->as.closure.captured;
+                  locals_frame = num_args;
+                  locals_capacity = arg_stack_bump(&locals, locals_size + num_args, locals_capacity);
+                  memcpy(locals + locals_size, args_start, sizeof(value_t*) * num_args);
+                  locals_size += num_args;
+                  focus.unevaled = callee->as.closure.body;
+                  mode = MODE_EVAL;
+                } else {
+                  focus.evaled = NULL;
+                }
+                break;
+              case VALUE_CONSTRUCTOR:
+                if (callee->as.constructor.args == NULL) {
+                  value_t *val = value_alloc(gc);
+                  val->tag = VALUE_CONSTRUCTOR;
+                  val->as.constructor.args = malloc(sizeof(value_t*) * num_args);
+                  if (val->as.constructor.args == NULL) {
+                    die("Out of memory, can't allocate args buffer");
+                  }
+                  memcpy(val->as.constructor.args,args_start, sizeof(value_t*) * num_args);
+                  val->as.constructor.num_args = num_args;
+                  val->as.constructor.name = callee->as.constructor.name;
+                  focus.evaled = val;
+                  break;
+                }
+                //fall through  
+              case VALUE_INT:
+              case VALUE_FLOAT:
+              case VALUE_STRING:
+              case VALUE_CONS:
+                focus.evaled = NULL;
+            }
+          }
+          break;
+        }
+      }
+      break;
+    }
+  }
+  free(arguments);
+  free(locals);
+  free(stack);
+  return focus.evaled;
+}
+

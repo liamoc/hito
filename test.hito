@@ -1,0 +1,3 @@
+y := x: .bar(x);
+x := (a,b,c,d,e): .foo(y(y(y(a))),.bar(b),y(c));
+prim_test(34,20)
