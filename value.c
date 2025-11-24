@@ -45,6 +45,35 @@ value_t *value_alloc(gc_t *gc) {
   return v;
 }
 
+value_t *value_alloc_bool(gc_t *gc, bool it) {
+  if (it) {
+    value_t *val = value_alloc(gc);
+    val->tag = VALUE_INT;
+    val->as.integer = 1;
+    return val;
+  } return NULL;
+}
+value_t *value_alloc_int(gc_t *gc, long it) {
+  value_t *val = value_alloc(gc);
+  val->tag = VALUE_INT;
+  val->as.integer = it;
+  return val;
+}
+value_t *value_alloc_float(gc_t *gc, double it) {
+  value_t *val = value_alloc(gc);
+  val->tag = VALUE_INT;
+  val->as.integer = it;
+  return val;
+}
+value_t *value_alloc_string(gc_t *gc, char *it, bool shared) {
+  value_t *val = value_alloc(gc);
+  val->tag = VALUE_STRING;
+  val->as.string.string = it;
+  val->as.string.shared = shared;
+  return val;
+}
+
+
 /* Recursive/stack-based marking function */
 static void mark_value(value_t *root) {
   if (!root) return;
@@ -65,20 +94,8 @@ static void mark_value(value_t *root) {
         for (size_t i = 0; i < v->as.constructor.num_args; i++) {
           value_t *child = v->as.constructor.args[i];
           if (!child) continue;
-
           if (top < MARK_STACK_SIZE) stack[top++] = child;
           else mark_value(child); // fallback recursion
-        }
-        break;
-
-      case VALUE_CONS:
-        if (v->as.cons.left) {
-          if (top < MARK_STACK_SIZE) stack[top++] = v->as.cons.left;
-          else mark_value(v->as.cons.left);
-        }
-        if (v->as.cons.right) {
-          if (top < MARK_STACK_SIZE) stack[top++] = v->as.cons.right;
-          else mark_value(v->as.cons.right);
         }
         break;
 
@@ -159,9 +176,6 @@ void value_debug_dump(value_t *it) {
           printf(", ");
       }
       printf(")");
-      break;
-    case VALUE_CONS:
-      printf("cons");
       break;
     default:
       printf("!!%d!!", it->tag);    

@@ -16,7 +16,6 @@ struct value {
     VALUE_FLOAT,
     VALUE_STRING,
     VALUE_CONSTRUCTOR,
-    VALUE_CONS,
     VALUE_CLOSURE,
     VALUE_BUILTIN
   } tag;
@@ -34,10 +33,6 @@ struct value {
       size_t num_args;
     } constructor;
     struct {
-      value_t *left;
-      value_t *right;
-    } cons;
-    struct {
       env_t *captured;
       expr_t *body;
       size_t arity;
@@ -54,6 +49,11 @@ void gc_free(gc_t *);
 
 /* Allocation */
 value_t *value_alloc(gc_t *gc);
+
+value_t *value_alloc_bool(gc_t *gc, bool);
+value_t *value_alloc_int(gc_t *gc, long);
+value_t *value_alloc_float(gc_t *gc, double);
+value_t *value_alloc_string(gc_t *gc, char *, bool shared);
 
 /* Mark as live for gc */
 void value_mark_gc(value_t *);

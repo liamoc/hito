@@ -77,6 +77,8 @@ static char *_parse_string_literal(const char *input) {
 }
 
 static expr_t *_parse_expr(lexer_t *lexer, intern_table_t *table);
+
+
 static expr_t *_parse_atom(lexer_t *lexer, intern_table_t *table) { 
   token_t tok = lexer_peek(lexer); 
   switch (tok.type) {
@@ -239,15 +241,13 @@ static expr_t *_parse_call_expr(lexer_t *lexer, intern_table_t *table) {
     size_t nargs = 0;
     expr_t **args = malloc(cap * sizeof(expr_t*));
     if (args == NULL) die("Out of memory: can't allocate args array");
-
-    // Zero-argument functions do not exist, so we unconditionally expect arguments.
+    
     while (1) {
       pos_t arg_start_pos = lexer_cur_pos(lexer);
       // Use _parse_expr here to allow complex args like f(a + b)
       expr_t *arg = _parse_expr(lexer, table);
       
       if (arg == NULL) {
-        // Error: Expected an expression argument
         error_report(error(ERROR_EXPECTED_EXPRESSION, lexer_source(lexer), arg_start_pos, 1));
         
         // Cleanup
@@ -310,6 +310,160 @@ static expr_t *_parse_call_expr(lexer_t *lexer, intern_table_t *table) {
   return lhs;
 }
 
+static expr_t *_parse_arith_plus(lexer_t *lexer, intern_table_t *table) {
+  expr_t *lhs = _parse_call_expr(lexer, table);
+  while (1) {
+    token_t tok = lexer_peek(lexer);
+    intern_t name = (tok.type == TOKEN_PLUS) ? intern(table, "+")
+                  : (tok.type == TOKEN_MINUS) ? intern(table,"-")
+                  : NULL;
+    if (name == NULL) {
+      return lhs;
+    }
+    lexer_lex(lexer);
+    expr_t *rhs = _parse_call_expr(lexer, table);
+    expr_t *it = _alloc_expr();
+    it->pos = tok.pos;
+    it->source = lexer_source(lexer);
+    it->tag = EXPR_CALL;
+    it->as.call.arguments = malloc(sizeof(expr_t*) * 2);
+    if (it->as.call.arguments == NULL)
+      die("Out of memory: cannot allocate args array");
+    it->as.call.arguments[0] = lhs;
+    it->as.call.arguments[1] = rhs;    
+    it->as.call.nargs = 2;
+    it->as.call.callee = _alloc_expr();
+    it->as.call.callee->tag = EXPR_PAT_IDENT;
+    it->as.call.callee->pos = tok.pos;
+    it->as.call.callee->source = lexer_source(lexer);    
+    it->as.call.callee->as.ident = name;
+    lhs = it;
+  }
+}
+
+
+static expr_t *_parse_arith(lexer_t *lexer, intern_table_t *table) {
+  expr_t *lhs = _parse_arith_plus(lexer, table);
+  while (1) {
+    token_t tok = lexer_peek(lexer);
+    intern_t name = (tok.type == TOKEN_MULT) ? intern(table, "*")
+                  : (tok.type == TOKEN_DIV)  ? intern(table,"/")
+                  : (tok.type == TOKEN_MOD)  ? intern(table,"mod")
+                  : (tok.type == TOKEN_IDIV) ? intern(table,"div")
+                  : NULL;
+    if (name == NULL) {
+      return lhs;
+    }
+    lexer_lex(lexer);
+    expr_t *rhs = _parse_arith_plus(lexer, table);
+    expr_t *it = _alloc_expr();
+    it->tag = EXPR_CALL;
+    it->pos = tok.pos;
+    it->source = lexer_source(lexer);
+    it->as.call.arguments = malloc(sizeof(expr_t*) * 2);
+    if (it->as.call.arguments == NULL)
+      die("Out of memory: cannot allocate args array");
+    it->as.call.arguments[0] = lhs;
+    it->as.call.arguments[1] = rhs;
+    it->as.call.nargs = 2;    
+    it->as.call.callee = _alloc_expr();
+    it->as.call.callee->tag = EXPR_PAT_IDENT;
+    it->as.call.callee->pos = tok.pos;
+    it->as.call.callee->source = lexer_source(lexer);
+    it->as.call.callee->as.ident = name;
+    lhs = it;
+  }
+}
+
+
+static expr_t *_parse_binop_comp(lexer_t *lexer, intern_table_t *table) {
+  expr_t *lhs = _parse_arith(lexer, table);
+  token_t tok = lexer_peek(lexer);
+  intern_t name = (tok.type == TOKEN_EQ) ? intern(table, "=")
+                : (tok.type == TOKEN_NOTEQ) ? intern(table,"/=")
+                : (tok.type == TOKEN_GREATER) ? intern(table,">")
+                : (tok.type == TOKEN_LESS) ? intern(table,"<")
+                : (tok.type == TOKEN_LESSEQ) ? intern(table,"<=")
+                : (tok.type == TOKEN_GREATEREQ) ? intern(table,">=")
+                : NULL;
+  if (name != NULL) {
+    lexer_lex(lexer);
+    expr_t *rhs = _parse_arith(lexer, table);
+    expr_t *it = _alloc_expr();
+    it->tag = EXPR_CALL;
+    it->source = lexer_source(lexer);
+    it->pos = tok.pos;
+    it->as.call.arguments = malloc(sizeof(expr_t*) * 2);
+    if (it->as.call.arguments == NULL)
+      die("Out of memory: cannot allocate args array");
+    it->as.call.arguments[0] = lhs;
+    it->as.call.arguments[1] = rhs;
+    it->as.call.nargs = 2;
+    it->as.call.callee = _alloc_expr();
+    it->as.call.callee->pos = tok.pos;
+    it->as.call.callee->source = lexer_source(lexer);
+    it->as.call.callee->tag = EXPR_PAT_IDENT;
+    it->as.call.callee->as.ident = name;
+    return it;
+  }
+  return lhs;
+}
+
+static expr_t *_parse_binop_and(lexer_t *lexer, intern_table_t *table) {
+  expr_t *lhs = _parse_binop_comp(lexer, table);
+  token_t tok = lexer_peek(lexer);  
+  if (tok.type == TOKEN_AND) {
+    lexer_lex(lexer);
+    expr_t *rhs = _parse_binop_and(lexer, table);
+    expr_t *it = _alloc_expr();
+    it->source = lexer_source(lexer);
+    it->pos = tok.pos;
+    it->tag = EXPR_SEQ;
+    it->as.seq.first = lhs;
+    it->as.seq.then = rhs;    
+    return it;
+  }
+  return lhs;
+}
+static expr_t *_parse_binop_or(lexer_t *lexer, intern_table_t *table) {
+  expr_t *lhs = _parse_binop_and(lexer, table);
+  token_t tok = lexer_peek(lexer);  
+  if (tok.type == TOKEN_OR) {
+    lexer_lex(lexer);
+    expr_t *rhs = _parse_binop_or(lexer, table);
+    expr_t *it = _alloc_expr();
+    it->tag = EXPR_ALT;
+    it->source = lexer_source(lexer);
+    it->pos = tok.pos;
+    it->as.alt.try = lhs;
+    it->as.alt.orelse = rhs;    
+    return it;
+  }
+  return lhs;
+}
+/*
+static expr_t *_parse_binop_or(lexer_t *lexer, intern_table_t *table) {
+  expr_t *lhs = _parse_binop_and(lexer, table);
+  token_t tok = lexer_peek(lexer);
+  intern_t or_name = intern(table, "or");  
+  if (tok.type == TOKEN_OR) {
+    lexer_lex(lexer);
+    expr_t *rhs = _parse_binop_or(lexer, table);
+    expr_t *it = _alloc_expr();
+    it->tag = EXPR_CALL;
+    it->as.call.arguments = malloc(sizeof(expr_t*) * 2);
+    if (it->as.call.arguments == NULL)
+      die("Out of memory: cannot allocate args array");
+    it->as.call.arguments[0] = lhs;
+    it->as.call.arguments[1] = rhs;
+    it->as.call.callee = _alloc_expr();
+    it->as.call.callee->tag = EXPR_PAT_IDENT;
+    it->as.call.callee->as.ident = or_name;
+    return it;
+  }
+  return lhs;
+}
+*/
 static expr_t *_parse_sequence_expr(lexer_t *lexer, intern_table_t *table) {
   token_t tok = lexer_peek(lexer);
   if (tok.type == TOKEN_IF) {
@@ -333,7 +487,7 @@ static expr_t *_parse_sequence_expr(lexer_t *lexer, intern_table_t *table) {
     sequence->as.seq.then = rhs; 
     return sequence;
   }
-  expr_t *lhs = _parse_call_expr(lexer, table);
+  expr_t *lhs = _parse_binop_or(lexer, table);
   if (lhs == NULL) return NULL;
 
   token_type next_token = lexer_peek(lexer).type;
@@ -679,6 +833,7 @@ expr_t *syntax_parse_expr(lexer_t *lexer, builtins_t *builtins, intern_table_t *
   if (it == NULL) return NULL;
   bitset_t *used = bitset_alloc();
   scope_t *scope = scope_alloc();
+  syntax_dump_expr(it);
   _scope_check_expr(it, scope, builtins, used);
   return it;
 }
@@ -784,7 +939,7 @@ void syntax_dump_expr(expr_t *it) {
       printf(")");
       break;
     case EXPR_BUILTIN:
-      printf("<builtin>");
+      printf("<builtin%p>",it->as.builtin);
       break;
     case EXPR_LAMBDA_COMPILED:
       printf("lambda_c(%zu,",it->as.lambda.args);

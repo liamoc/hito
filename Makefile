@@ -11,7 +11,7 @@ hito: $(OBJ)
 	$(CC) $(LDFLAGS) $(OBJ) -o $@
 
 %.o: %.c
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) -g -MMD -MP -c $< -o $@
 
 -include $(DEPS)
 

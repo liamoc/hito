@@ -105,6 +105,44 @@ static inline size_t arg_stack_bump(value_t ***stack, size_t stack_size, size_t 
   return stack_capacity;
 }
 
+bool _pattern_match(value_t *value,value_t ***bindings, expr_t *pattern) {
+  switch (pattern->tag) {
+    case EXPR_CALL:
+      if (pattern->as.call.callee->tag == EXPR_CONSTRUCTOR
+       && value->tag == VALUE_CONSTRUCTOR 
+       && pattern->as.call.nargs == value->as.constructor.num_args
+       && pattern->as.call.callee->as.constructor == value->as.constructor.name) {
+        for (int i = 0; i < pattern->as.call.nargs; i++) {
+          if (!_pattern_match(value->as.constructor.args[i], bindings, pattern->as.call.arguments[i])) {
+            return false;
+          }
+        }
+        return true;
+      } else return false;
+    case EXPR_TUPLE:
+      // TODO
+      return false;
+    case EXPR_CONSTRUCTOR:
+      return (value->tag == VALUE_CONSTRUCTOR 
+       && pattern->as.call.nargs == 0
+       && pattern->as.constructor == value->as.constructor.name);
+    case EXPR_PAT_IDENT: {
+      printf("%s:",pattern->as.ident);
+      (*bindings)[0] = value;
+      value_debug_dump(value);
+      (*bindings)++;
+      printf("\n");
+      return true;
+    }
+    case EXPR_INT_LIT: return (value->tag == VALUE_INT && value->as.integer == pattern->as.int_lit);
+    case EXPR_FLOAT_LIT: return (value->tag == VALUE_FLOAT && value->as.floating == pattern->as.float_lit);
+    case EXPR_STRING_LIT: return (value->tag == VALUE_STRING && strcmp(value->as.string.string, pattern->as.string_lit) == 0);
+    default:
+      break;
+  }
+  return false;
+}
+
 value_t *eval(expr_t *expr, gc_t *gc) {
 
   frame_t *stack = malloc(sizeof(frame_t) * 32); 
@@ -131,7 +169,7 @@ value_t *eval(expr_t *expr, gc_t *gc) {
   focus.unevaled = expr;
   env_t *env = NULL;
   while (!(mode == MODE_RETURN && stack_size == 0)) {
-    /* debugging code:
+    /* debugging code: */
     for (int i = 0; i < stack_size; i++) {
       _frame_debug_dump(stack + i);
       if (i < stack_size - 1)
@@ -167,7 +205,7 @@ value_t *eval(expr_t *expr, gc_t *gc) {
       value_debug_dump(focus.evaled);
       printf("\n");
     }
-    */
+    
     switch (mode) {
       case MODE_EVAL: switch (focus.unevaled->tag) {
         case EXPR_VAR: {
@@ -188,27 +226,17 @@ value_t *eval(expr_t *expr, gc_t *gc) {
           break;
         }
         case EXPR_INT_LIT: {
-          value_t * val = value_alloc(gc);
-          val->tag = VALUE_INT;
-          val->as.integer = focus.unevaled->as.int_lit;
-          focus.evaled = val;
+          focus.evaled = value_alloc_int(gc,focus.unevaled->as.int_lit);
           mode = MODE_RETURN;
           break;
         }
         case EXPR_FLOAT_LIT: {
-          value_t * val = value_alloc(gc);
-          val->tag = VALUE_FLOAT;
-          val->as.floating = focus.unevaled->as.float_lit;
-          focus.evaled = val;
+          focus.evaled = value_alloc_int(gc,focus.unevaled->as.float_lit);
           mode = MODE_RETURN;
           break;
         }
         case EXPR_STRING_LIT: {
-          value_t * val = value_alloc(gc);
-          val->tag = VALUE_STRING;
-          val->as.string.string = focus.unevaled->as.string_lit;
-          val->as.string.shared = true;
-          focus.evaled = val;
+          focus.evaled = value_alloc_string(gc,focus.unevaled->as.string_lit,true);
           mode = MODE_RETURN;
           break;
         }
@@ -258,7 +286,7 @@ value_t *eval(expr_t *expr, gc_t *gc) {
           stack_capacity = stack_bump(&stack, stack_size, stack_capacity);
           stack[stack_size].as.let_binding.in = focus.unevaled->as.let_binding.in;
           stack[stack_size].as.let_binding.pattern = focus.unevaled->as.let_binding.pattern;
-          stack[stack_size].tag = FRAME_LET;          
+          stack[stack_size].tag = FRAME_LET;
           stack_size++;
           focus.unevaled = focus.unevaled->as.let_binding.expr;
           break;
@@ -286,18 +314,23 @@ value_t *eval(expr_t *expr, gc_t *gc) {
           }
           break;
         case FRAME_LET: {
-          locals_capacity = arg_stack_bump(&locals, locals_size, locals_capacity);
-          locals[locals_size] = focus.evaled;
-          locals_size++;
-          locals_frame++;
-          focus.unevaled = stack[stack_size].as.let_binding.in;
-          mode = MODE_EVAL;          
-          if (stack_size > 0 && stack[stack_size-1].tag != FRAME_ENV || stack_size == 0) {
-            stack[stack_size].tag = FRAME_ENV;
-            stack[stack_size].as.env.captures = env;
-            stack[stack_size].as.env.locals_top = locals_size - 1;
-            stack[stack_size].as.env.locals_frame = locals_frame;
-            stack_size++;
+          size_t bound_vars = stack[stack_size].as.let_binding.pattern.bound_vars;
+          locals_capacity = arg_stack_bump(&locals, locals_size + bound_vars - 1, locals_capacity);
+          value_t **write_to = locals + locals_size;
+          if (_pattern_match(focus.evaled,&write_to, stack[stack_size].as.let_binding.pattern.expr)) {
+            locals_size += bound_vars;
+            locals_frame += bound_vars;
+            focus.unevaled = stack[stack_size].as.let_binding.in;
+            mode = MODE_EVAL;          
+            if (stack_size > 0 && stack[stack_size-1].tag != FRAME_ENV || stack_size == 0) {
+              stack[stack_size].tag = FRAME_ENV;
+              stack[stack_size].as.env.captures = env;
+              stack[stack_size].as.env.locals_top = locals_size - 1;
+              stack[stack_size].as.env.locals_frame = locals_frame;
+              stack_size++;
+            }
+          } else {
+            focus.evaled = NULL;
           }
           break;
         } 
@@ -369,7 +402,6 @@ value_t *eval(expr_t *expr, gc_t *gc) {
               case VALUE_INT:
               case VALUE_FLOAT:
               case VALUE_STRING:
-              case VALUE_CONS:
                 focus.evaled = NULL;
             }
           }

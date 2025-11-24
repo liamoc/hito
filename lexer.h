@@ -17,7 +17,6 @@ typedef enum {
   TOKEN_IF,
   TOKEN_AND,
   TOKEN_OR,
-  TOKEN_NOT,
   TOKEN_EQ,
   TOKEN_NOTEQ,
   TOKEN_LESS,

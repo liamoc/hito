@@ -120,7 +120,7 @@ token_t lexer_lex(lexer_t* lexer) {
     case '+': tok.type = TOKEN_PLUS; return tok;
     case '=': tok.type = TOKEN_EQ; return tok;
     case '^': tok.type = TOKEN_EXP; return tok;
-    case '*': tok.type = TOKEN_MULT; return tok;
+    case '*': tok.type = TOKEN_MULT; return tok;    
     case '.': if (isalnum(*(current+1)) || *(current+1) == '_') {
       current++;
       while (isalnum(*current) || *current == '_') {
@@ -185,8 +185,6 @@ token_t lexer_lex(lexer_t* lexer) {
       tok.type = TOKEN_IF;
     else if (tok.len == 3 && starts_with_any(tok.start,"and"))
       tok.type = TOKEN_AND;
-    else if (tok.len == 3 && starts_with_any(tok.start,"not"))
-      tok.type = TOKEN_NOT;
     else if (tok.len == 3 && starts_with_any(tok.start,"mod"))
       tok.type = TOKEN_MOD;
     else if (tok.len == 3 && starts_with_any(tok.start,"div"))
@@ -234,7 +232,6 @@ const char* lexer_token_type_to_string(token_t to_print) {
     enum_case_str(TOKEN_IF);
     enum_case_str(TOKEN_AND);
     enum_case_str(TOKEN_OR);
-    enum_case_str(TOKEN_NOT);
     enum_case_str(TOKEN_MULT);
     enum_case_str(TOKEN_PLUS);
     enum_case_str(TOKEN_EXP);
