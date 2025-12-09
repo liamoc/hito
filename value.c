@@ -98,12 +98,18 @@ static void mark_value(value_t *root) {
           else mark_value(child); // fallback recursion
         }
         break;
-
-      case VALUE_CLOSURE:
-        if (v->as.closure.captured)
-          env_mark_values(v->as.closure.captured);
+      case VALUE_ENV: 
+        env_mark_values(v->as.env);
         break;
-
+      case VALUE_CLOSURE: {
+          if (top < MARK_STACK_SIZE) stack[top++] = v->as.closure.env;
+          else mark_value(v->as.closure.env);
+          if (v->as.closure.next) {
+            if (top < MARK_STACK_SIZE) stack[top++] = v->as.closure.next;
+            else mark_value(v->as.closure.next);
+          } 
+        }
+        break;
       default:
         break;
     }
@@ -132,9 +138,9 @@ static void sweep(gc_t *gc) {
         case VALUE_CONSTRUCTOR: if (v->as.constructor.args) {
           free(v->as.constructor.args);
         } break;
-        case VALUE_CLOSURE: if (v->as.closure.captured) {
-          env_free(v->as.closure.captured);
-        } break;
+        case VALUE_ENV:
+          env_free(v->as.env);
+          break;
         default:
           break;
       }
@@ -160,12 +166,20 @@ void value_debug_dump(value_t *it) {
     case VALUE_STRING:
       printf("\"%s\"",it->as.string.string);
       break;
+    case VALUE_ENV:
+      printf("<env {");
+      env_debug_dump(it->as.env);
+      printf("}");
+      break;
     case VALUE_CLOSURE:
-      printf("<cl {");
-      if (it->as.closure.captured) env_debug_dump(it->as.closure.captured);
+      printf("[cl {");
+      if (it->as.closure.env) value_debug_dump(it->as.closure.env);
       printf("} %zu:", it->as.closure.arity);
       syntax_dump_expr(it->as.closure.body);
-      printf(">");
+      printf("|");
+      if (it->as.closure.next)
+        value_debug_dump(it->as.closure.next);
+      printf("]");
       break;
     case VALUE_CONSTRUCTOR:
       printf("%s",it->as.constructor.name);

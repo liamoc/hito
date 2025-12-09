@@ -173,6 +173,97 @@ static expr_t *_parse_atom(lexer_t *lexer, intern_table_t *table) {
       tuple->as.tuple.nelements = nargs;
       return tuple;
     }
+    case TOKEN_LBRACE: {
+      lexer_lex(lexer); 
+      
+      expr_t *first_expr = _parse_expr(lexer, table);
+      token_t next_tok = lexer_peek(lexer); 
+      
+      if (first_expr == NULL) {
+        if (next_tok.type == TOKEN_RBRACE) {
+            error_report(error(ERROR_EXPECTED_EXPRESSION, lexer_source(lexer), next_tok.pos, 1));
+            
+            lexer_lex(lexer); // Consume ')'
+            return NULL;
+        }
+        return NULL; 
+      }
+    
+      if (next_tok.type != TOKEN_COMMA) {
+        // Single element parenthesized expression
+        if (!_expect(lexer, TOKEN_RBRACE, ERROR_EXPECTED_RBRACE)) {
+          syntax_expr_free(first_expr);
+          return NULL;
+        }
+        return first_expr;
+      }
+    
+      // Multi-element tuple
+      lexer_lex(lexer); // consume the first ','
+    
+      size_t cap = 4;
+      size_t nargs = 1; 
+      expr_t **args = malloc(cap * sizeof(expr_t*));
+      if (args == NULL)
+        die("Out of memory: can't allocate args array for function group");
+    
+      args[0] = first_expr; 
+    
+      while (1) {
+        token_t next_arg_tok = lexer_peek(lexer);
+        expr_t *arg = _parse_expr(lexer, table);
+        
+        if (arg == NULL) {
+          error_report(error(ERROR_EXPECTED_EXPRESSION, lexer_source(lexer), next_arg_tok.pos, 1));
+          
+          for (size_t i = 0; i < nargs; i++) {
+            syntax_expr_free(args[i]);
+          }
+          free(args);
+          return NULL;
+        }
+    
+        if (nargs == cap) {
+          cap *= 2;
+          expr_t **temp_args = realloc(args, cap * sizeof(expr_t*));
+          if (temp_args == NULL)
+            die("Out of memory: can't enlarge args array for function group");
+          args = temp_args;
+        }
+    
+        args[nargs++] = arg;
+        
+        token_t post_arg_tok = lexer_peek(lexer); 
+        if (post_arg_tok.type != TOKEN_COMMA) {
+          break; 
+        }
+        lexer_lex(lexer); // consume ','
+      }
+      
+      if (!_expect(lexer, TOKEN_RBRACE, ERROR_EXPECTED_RBRACE)) {
+        for (size_t i = 0; i < nargs; i++) {
+          syntax_expr_free(args[i]);
+        }
+        free(args);
+        return NULL;
+      }
+    
+      if (nargs < cap) {
+        expr_t **temp_args = realloc(args, nargs * sizeof(expr_t*));
+        if (temp_args == NULL) {
+            die("Out of memory: can't resize args array for function group");
+        }
+        args = temp_args;
+      }
+    
+      expr_t *tuple = _alloc_expr();
+      tuple->pos = tok.pos; 
+      tuple->source = lexer_source(lexer);
+      tuple->tag = EXPR_GROUP;
+      tuple->as.tuple.elements = args;
+      tuple->as.tuple.nelements = nargs;
+      return tuple;
+    }
     case TOKEN_IDENT: {
       lexer_lex(lexer);
       intern_t name = intern_prefix(table,tok.start,tok.len);
@@ -800,8 +891,12 @@ static bool _scope_check_expr(expr_t *it, scope_t *scope, builtins_t *builtins, 
     case EXPR_TUPLE:
       // TODO
     case EXPR_GROUP:
-      // TODO
+      for (int i = 0; i < it->as.group.nclauses; i++) {
+        if (!_scope_check_expr(it->as.group.clauses[i], scope,builtins,  used))
+          return false;
+      }
       return true;
+      
     case EXPR_LAMBDA_COMPILED:
     case EXPR_VAR:
     case EXPR_BUILTIN:

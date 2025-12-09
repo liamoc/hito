@@ -1,2 +1,2 @@
-func := .foo(x): x ;
-func(.foo(22))
+func := { "name": 3, .bar(y): y+4 };
+func("name")

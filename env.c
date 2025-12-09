@@ -15,7 +15,8 @@ struct env {
 };
 
 void env_free(env_t *caps) {
-  free(caps->vals);
+  if (caps)
+    free(caps->vals);
   free(caps);
 }
 
@@ -68,6 +69,8 @@ env_t *env_capture(env_t *env, value_t **locals, size_t as_frame, size_t as_top,
 
 
 void env_debug_dump(env_t *env) {
+  if (!env)
+    return;
   for (int i = 0; i < env->length; i++) {
     if (env->vals[i]) {
       value_debug_dump(env->vals[i]);

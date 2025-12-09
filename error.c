@@ -7,6 +7,7 @@ char* error_tag_human_readable(error_tag err_tag) {
     case ERROR_UNRECOGNISED_TOKEN: return "Unrecognised token";
     case ERROR_UNTERMINATED_STRING_LITERAL: return "Unterminated string literal";
     case ERROR_EXPECTED_RPAREN: return "Expected closing parenthesis";
+    case ERROR_EXPECTED_RBRACE: return "Expected closing brace";
     case ERROR_EXPECTED_EXPRESSION: return "Expected expression";
     case ERROR_INVALID_PATTERN: return "Invalid pattern";
     case ERROR_EXPECTED_SEMI: return "Expected semicolon";

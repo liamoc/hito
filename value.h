@@ -10,6 +10,8 @@ typedef struct env env_t;
 typedef struct value value_t;
 typedef struct gc gc_t;
 
+
+
 struct value {
   enum {
     VALUE_INT = 0,
@@ -17,7 +19,8 @@ struct value {
     VALUE_STRING,
     VALUE_CONSTRUCTOR,
     VALUE_CLOSURE,
-    VALUE_BUILTIN
+    VALUE_BUILTIN,
+    VALUE_ENV,
   } tag;
   union {
     long integer;
@@ -33,13 +36,16 @@ struct value {
       size_t num_args;
     } constructor;
     struct {
-      env_t *captured;
+      value_t *env;
       expr_t *body;
       size_t arity;
+      value_t *next; // should be another closure of the same arity
     } closure;
+    env_t *env;
   } as;
   value_t *gc_next;
 };
+
 
 /* allocate a gc arena */
 gc_t *gc_alloc(void);
